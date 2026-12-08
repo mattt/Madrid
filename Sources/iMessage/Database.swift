@@ -795,7 +795,16 @@ public final class Database {
     /// Fetches participants whose aliases match the provided inputs.
     ///
     /// Email addresses match either ID column by case-insensitive equality.
-    /// Phone numbers also match by normalized suffix.
+    /// Any other alias, such as a phone number or a short code,
+    /// matches either ID column by equality.
+    /// The comparison with the canonical ID ignores whitespace, parentheses, and hyphens in the alias.
+    ///
+    /// An alias that is a phone number,
+    /// which is at least seven digits with an optional leading `+` after that formatting is removed,
+    /// also matches a canonical ID that ends with it, unless the ID is an email address.
+    /// A number without an area code can match handles in several area codes.
+    ///
+    /// Every character of an alias is literal; there are no wildcards.
     ///
     /// - Parameters:
     ///   - aliases: Candidate phone numbers or email addresses to match.
@@ -828,10 +837,16 @@ public final class Database {
             let list = placeholders(phones.count)
             conditions.append("h.id IN (\(list))")
             conditions.append("h.uncanonicalized_id IN (\(list))")
-            conditions.append(contentsOf: Array(repeating: "h.id LIKE '%' || ?", count: phones.count))
             parameters.append(contentsOf: normalized)
             parameters.append(contentsOf: phones)
-            parameters.append(contentsOf: normalized)
+
+            // These have only digits and `+`, so they can't contain a LIKE wildcard.
+            let suffixes = normalized.filter(isPhoneNumber)
+            if !suffixes.isEmpty {
+                let matches = Array(repeating: "h.id LIKE '%' || ?", count: suffixes.count)
+                conditions.append("(h.id NOT LIKE '%@%' AND (\(matches.joined(separator: " OR "))))")
+                parameters.append(contentsOf: suffixes)
+            }
         }
 
         parameters.append(Int32(limit))
@@ -881,6 +896,12 @@ private func compareEmailAddresses(
     return Int32(lhs.caseInsensitiveCompare(rhs).rawValue)
 }
 
+/// Whether an alias without formatting is at least seven ASCII digits, with an optional leading `+`.
+private func isPhoneNumber(_ alias: String) -> Bool {
+    let digits = alias.hasPrefix("+") ? alias.dropFirst() : alias[...]
+    return digits.count >= 7 && digits.allSatisfy { $0.isASCII && $0.isWholeNumber }
+}
+
 private extension SortOrder {
     var sqlKeyword: String {
         switch self {
@@ -896,7 +917,8 @@ protocol Bindable {
 
 extension String: Bindable {
     func bind(to statement: OpaquePointer, at index: Int32) {
-        sqlite3_bind_text(statement, index, self, -1, SQLITE_TRANSIENT)
+        // Pass the length, because SQLite otherwise ends the text at the first NUL character.
+        sqlite3_bind_text(statement, index, self, Int32(clamping: utf8.count), SQLITE_TRANSIENT)
     }
 }
 
