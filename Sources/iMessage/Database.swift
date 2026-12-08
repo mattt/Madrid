@@ -387,9 +387,7 @@ public final class Database {
                     String(cString: $0)
                 }),
                     let data = Data(hexString: hexData),
-                    let plainText = try? TypedStreamDecoder.decode(data).compactMap({
-                        $0.stringValue
-                    }).joined(separator: "\n")
+                    let plainText = try? TypedStreamDecoder.decodeFirst(data)?.stringValue
                 {
                     text = plainText
                 } else {

@@ -85,11 +85,19 @@ struct DecodingTests {
         let data = Data(hexString: Fixtures.attributedBody)!
 
         let decoded = try TypedStreamDecoder.decode(data)
-        let text = decoded.compactMap { $0.stringValue }.filter { !$0.isEmpty }
-        #expect(text.count == 1)
-        #expect(text.contains("Hello"))
-        #expect(!text.contains("NSString"))
-        #expect(!text.contains("NSAttributedString"))
+        #expect(decoded.first?.stringValue == "Hello")
+        #expect(decoded.compactMap(\.stringValue) == ["Hello", "__kIMMessagePartAttributeName"])
+    }
+
+    @Test(arguments: ["", "👍", "?", "DNS is down", "Attribute it to me", "__kIMMessagePartAttributeName", "\u{FFFC}"])
+    func testArchivableStringValue(_ text: String) {
+        for name in ["NSString", "NSMutableString"] {
+            let string = Archivable.object(Class(name: name, version: 1), [.string(text)])
+            #expect(string.stringValue == text)
+        }
+
+        let other = Archivable.object(Class(name: "NSNumber", version: 0), [.string(text)])
+        #expect(other.stringValue == nil)
     }
 
     @Test
