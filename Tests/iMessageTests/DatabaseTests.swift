@@ -55,6 +55,94 @@ struct DatabaseTests {
         #expect(Set(allMatches) == ["+12025550101", "alternate@example.com", "person@example.com"])
     }
 
+    /// Adds invented handles, and returns the ones that match the aliases.
+    private func participants(matching aliases: String...) throws -> Set<Account.Handle> {
+        try db.execute(
+            """
+            DELETE FROM handle;
+            INSERT INTO handle (id, uncanonicalized_id) VALUES
+                ('+12025550101', NULL),
+                ('+13035550101', NULL),
+                ('+12025550142', '(202) 555-0142'),
+                ('55501', NULL),
+                ('155501', NULL),
+                ('255501', NULL),
+                ('person@example.com', NULL),
+                ('12025550101@example.com', NULL),
+                ('person@12025550101', NULL),
+                ('100%_off', NULL);
+            """
+        )
+        return Set(try db.fetchParticipant(matching: aliases))
+    }
+
+    @Test(arguments: ["(202) 555-0101", "202-555-0101", "+12025550101", "+1 (202) 555-0101", "12025550101", "2025550101"])
+    func testFetchParticipantMatchesFormattedPhoneNumbers(_ alias: String) throws {
+        #expect(try participants(matching: alias) == ["+12025550101"])
+    }
+
+    @Test
+    func testFetchParticipantMatchesUncanonicalizedID() throws {
+        #expect(try participants(matching: "(202) 555-0142") == ["+12025550142"])
+    }
+
+    @Test(
+        arguments: [
+            "%", "_", "%%", "%0101", "202555010_", "+1202555%", "100%", "%off",
+            "\0", "\0\0", "\0+12025550101", "+12025550101\0", "+12025550101\01", "55501\0",
+        ]
+    )
+    func testFetchParticipantTreatsCharactersAsLiteral(_ alias: String) throws {
+        #expect(try participants(matching: alias).isEmpty)
+    }
+
+    @Test
+    func testFetchParticipantMatchesLiteralWildcardCharacters() throws {
+        #expect(try participants(matching: "100%_off") == ["100%_off"])
+    }
+
+    @Test
+    func testFetchParticipantNeedsSevenDigitsForSuffixMatch() throws {
+        #expect(try participants(matching: "1").isEmpty)
+        #expect(try participants(matching: "550101").isEmpty)
+        #expect(try participants(matching: "55-0101").isEmpty)
+        #expect(try participants(matching: "+550101").isEmpty)
+        // Seven digits can match in more than one area code.
+        #expect(try participants(matching: "555-0101") == ["+12025550101", "+13035550101"])
+        // Arabic-Indic digits are not a phone number in the form that Messages stores.
+        #expect(try participants(matching: "٥٥٥٠١٠١").isEmpty)
+    }
+
+    @Test
+    func testFetchParticipantMatchesShortCodesByEquality() throws {
+        #expect(try participants(matching: "55501") == ["55501"])
+        #expect(try participants(matching: "155501") == ["155501"])
+    }
+
+    @Test(arguments: ["example.com", ".com", "com", "n", "0101x", "x5550101"])
+    func testFetchParticipantDoesNotMatchTextBySuffix(_ alias: String) throws {
+        #expect(try participants(matching: alias).isEmpty)
+    }
+
+    @Test(arguments: ["", " ", "\n\t", "()", "-", "+"])
+    func testFetchParticipantDoesNotMatchBlankAliases(_ alias: String) throws {
+        #expect(try participants(matching: alias).isEmpty)
+    }
+
+    @Test
+    func testFetchParticipantWithMixedAliases() throws {
+        let matches = try participants(
+            matching: "PERSON@example.com",
+            "55501",
+            "(202) 555-0101",
+            "%",
+            "",
+            "example.com",
+            "(202) 555-0142"
+        )
+        #expect(matches == ["person@example.com", "55501", "+12025550101", "+12025550142"])
+    }
+
     @Test
     func testFetchChats() async throws {
         // Test basic fetch - should get both chats ordered by last message
