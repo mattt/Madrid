@@ -102,6 +102,21 @@ public final class TypedStreamDecoder {
         return try decoder.parse()
     }
 
+    /// Decodes only the first value of `typedstream` data.
+    ///
+    /// For an archived attributed string, the first value is its string.
+    /// The attributes come later in the stream,
+    /// so an attribute that can't be decoded doesn't prevent reading the string.
+    ///
+    /// - Parameter data: The `typedstream` bytes to decode.
+    /// - Returns: The first value, or `nil` if the stream has no values.
+    /// - Throws: `TypedStreamDecoderError` when the stream is malformed up to the end of the first value.
+    package static func decodeFirst(_ data: Data) throws -> Archivable? {
+        let decoder = TypedStreamDecoder(stream: [UInt8](data))
+        try decoder.validateHeader()
+        return try decoder.readNext()
+    }
+
     // MARK: - Initialization
 
     /// Creates a decoder for the given byte stream.
@@ -128,6 +143,15 @@ public final class TypedStreamDecoder {
 
         try validateHeader()
 
+        while let value = try readNext() {
+            output.append(value)
+        }
+
+        return output
+    }
+
+    /// Reads the next value, or returns `nil` at the end of the stream.
+    private func readNext() throws -> Archivable? {
         while idx < stream.count {
             if try getCurrentByte() == END {
                 idx += 1
@@ -136,12 +160,12 @@ public final class TypedStreamDecoder {
             // First, get the current type
             if let foundTypes = try getType(embedded: false) {
                 if let result = try readTypes(foundTypes: foundTypes) {
-                    output.append(result)
+                    return result
                 }
             }
         }
 
-        return output
+        return nil
     }
 
     /// Validates the stream header (version, signature, system version).
